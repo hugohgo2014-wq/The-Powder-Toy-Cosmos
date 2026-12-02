@@ -1,5 +1,6 @@
 #pragma once
 #include "simulation/ElementCommon.h"
+#include <cstring>
 
 // Common setup for the expansion's virtual materials. Element IDs are appended
 // to the original table, so old save-file element numbers remain unchanged.
@@ -91,6 +92,42 @@ inline void SetupExtraElement(Element &e, char const *code, char const *displayN
     e.DefaultProperties.temp = temperature;
     e.Description = ByteString(description).FromUtf8();
     e.Properties = (rigidObject ? TYPE_SOLID : state) | PROP_ORBITAL_GRAVITY;
+
+    // These menu entries are one-shot composition seeds: they emit their
+    // component particles and remove the seed from the simulation.
+    if (std::strcmp(code, "STRO") == 0 || std::strcmp(code, "STRB") == 0 ||
+        std::strcmp(code, "STRA") == 0 || std::strcmp(code, "STRF") == 0 ||
+        std::strcmp(code, "STRG") == 0 || std::strcmp(code, "STRK") == 0 ||
+        std::strcmp(code, "STRM") == 0)
+    {
+        e.Update = &UpdateStarExpansion;
+        e.Create = &CreateStarExpansion;
+    }
+    else if (std::strcmp(code, "PLAN") == 0)
+    {
+        e.Update = &UpdatePlanetExpansion;
+        e.Create = &CreatePlanetExpansion;
+    }
+    else if (std::strcmp(code, "MOON") == 0)
+    {
+        e.Update = &UpdateMoonExpansion;
+        e.Create = &CreateMoonExpansion;
+    }
+    else if (std::strcmp(code, "NEBU") == 0)
+    {
+        e.Update = &UpdateNebulaExpansion;
+        e.Create = &CreateNebulaExpansion;
+    }
+    else if (std::strcmp(code, "BBNG") == 0)
+    {
+        e.Update = &UpdateBigBangExpansion;
+        e.Create = &CreateBigBangExpansion;
+    }
+    else if (std::strcmp(code, "BIOC") == 0 || std::strcmp(code, "COLN") == 0)
+    {
+        e.Update = &UpdateMicrobialLife;
+        e.Create = &CreateMicrobialSeed;
+    }
     e.LowPressure = IPL;
     e.LowPressureTransition = NT;
     e.HighPressure = IPH;
@@ -151,19 +188,176 @@ inline int UpdatePulsarExpansion(UPDATE_FUNC_ARGS)
     return 0;
 }
 
-inline int UpdateBigBangExpansion(UPDATE_FUNC_ARGS)
+inline void CreateStarExpansion(ELEMENT_CREATE_FUNC_ARGS)
 {
-    // One-shot expanding cloud. It is a visual sandbox event, not a cosmological solver.
+    sim->parts[i].life = 0;
+}
+
+inline int UpdateStarExpansion(UPDATE_FUNC_ARGS)
+{
     if (parts[i].life)
         return 0;
-    parts[i].life = 1;
+    int centerX = x, centerY = y;
+    int starType = parts[i].type;
+    float starTemperature = parts[i].temp;
+    int count = 72;
+    float size = 8.0f;
+    if (starType == PT_STRO) { count = 130; size = 12.0f; }
+    else if (starType == PT_STRB) { count = 112; size = 10.5f; }
+    else if (starType == PT_STRA) { count = 96; size = 9.5f; }
+    else if (starType == PT_STRF) { count = 84; size = 8.5f; }
+    else if (starType == PT_STRG) { count = 76; size = 8.0f; }
+    else if (starType == PT_STRK) { count = 64; size = 7.0f; }
+    else if (starType == PT_STRM) { count = 52; size = 6.0f; }
+
+    // Spectral particles are brush seeds; the actual star is a particle cloud.
+    sim->kill_part(i);
+    for (int n = 0; n < count; ++n)
+    {
+        float angle = sim->rng.uniform01() * 6.28318530718f;
+        float radius = std::sqrt(sim->rng.uniform01()) * size;
+        int px = centerX + int(std::round(std::cos(angle) * radius));
+        int py = centerY + int(std::round(std::sin(angle) * radius));
+        int type;
+        if (radius < size * 0.18f)
+            type = PT_PLSM;
+        else if (radius < size * 0.58f)
+            type = sim->rng.chance(2, 3) ? PT_PLSM : PT_GLOW;
+        else
+            type = sim->rng.chance(1, 5) ? PT_PHOT : (sim->rng.chance(1, 3) ? PT_GLOW : PT_GAS);
+        int particle = sim->create_part(-1, px, py, type);
+        if (particle >= 0)
+        {
+            float fraction = radius / size;
+            parts[particle].temp = starTemperature * (1.0f - 0.25f * fraction);
+            float speed = 0.08f + 0.32f * fraction;
+            parts[particle].vx = -std::sin(angle) * speed;
+            parts[particle].vy = std::cos(angle) * speed;
+            if (type == PT_PHOT)
+                parts[particle].ctype = 0x00000F80;
+        }
+    }
+    return 1;
+}
+
+inline void CreatePlanetExpansion(ELEMENT_CREATE_FUNC_ARGS)
+{
+    sim->parts[i].life = 0;
+}
+
+inline int UpdatePlanetExpansion(UPDATE_FUNC_ARGS)
+{
+    if (parts[i].life)
+        return 0;
+    int centerX = x, centerY = y;
+    sim->kill_part(i);
+    constexpr float radius = 10.0f;
+    for (int n = 0; n < 260; ++n)
+    {
+        float angle = sim->rng.uniform01() * 6.28318530718f;
+        float r = std::sqrt(sim->rng.uniform01()) * radius;
+        int px = centerX + int(std::round(std::cos(angle) * r));
+        int py = centerY + int(std::round(std::sin(angle) * r));
+        int type;
+        if (r < 2.0f)
+            type = sim->rng.chance(1, 3) ? PT_LAVA : PT_METL;
+        else if (r < 6.0f)
+            type = sim->rng.chance(1, 4) ? PT_METL : PT_STNE;
+        else if (r > 7.0f && sim->rng.chance(1, 4))
+            type = PT_WATR;
+        else
+            type = PT_STNE;
+        int particle = sim->create_part(-1, px, py, type);
+        if (particle >= 0)
+            parts[particle].temp = type == PT_LAVA ? 1500.0f : 288.0f;
+    }
+    for (int n = 0; n < 70; ++n)
+    {
+        float angle = sim->rng.uniform01() * 6.28318530718f;
+        float r = radius + sim->rng.uniform01() * 3.0f;
+        int px = centerX + int(std::round(std::cos(angle) * r));
+        int py = centerY + int(std::round(std::sin(angle) * r));
+        int particle = sim->create_part(-1, px, py, PT_GAS);
+        if (particle >= 0)
+            parts[particle].temp = 240.0f;
+    }
+    return 1;
+}
+
+inline void CreateMoonExpansion(ELEMENT_CREATE_FUNC_ARGS)
+{
+    sim->parts[i].life = 0;
+}
+
+inline int UpdateMoonExpansion(UPDATE_FUNC_ARGS)
+{
+    if (parts[i].life)
+        return 0;
+    int centerX = x, centerY = y;
+    sim->kill_part(i);
+    constexpr float radius = 6.5f;
+    for (int n = 0; n < 130; ++n)
+    {
+        float angle = sim->rng.uniform01() * 6.28318530718f;
+        float r = std::sqrt(sim->rng.uniform01()) * radius;
+        int px = centerX + int(std::round(std::cos(angle) * r));
+        int py = centerY + int(std::round(std::sin(angle) * r));
+        int type = r < 1.4f ? PT_METL : (sim->rng.chance(1, 5) ? PT_ICEI : PT_STNE);
+        int particle = sim->create_part(-1, px, py, type);
+        if (particle >= 0)
+            parts[particle].temp = type == PT_ICEI ? 220.0f : 240.0f;
+    }
+    return 1;
+}
+
+inline void CreateNebulaExpansion(ELEMENT_CREATE_FUNC_ARGS)
+{
+    sim->parts[i].life = 0;
+}
+
+inline int UpdateNebulaExpansion(UPDATE_FUNC_ARGS)
+{
+    if (parts[i].life)
+        return 0;
+    int centerX = x, centerY = y;
+    sim->kill_part(i);
+    for (int n = 0; n < 260; ++n)
+    {
+        float angle = sim->rng.uniform01() * 6.28318530718f;
+        float radius = std::sqrt(sim->rng.uniform01()) * 15.0f;
+        int px = centerX + int(std::round(std::cos(angle) * radius));
+        int py = centerY + int(std::round(std::sin(angle) * radius));
+        int type = sim->rng.chance(1, 6) ? PT_PLSM :
+            (sim->rng.chance(1, 3) ? PT_DUST : PT_GAS);
+        int particle = sim->create_part(-1, px, py, type);
+        if (particle >= 0)
+            parts[particle].temp = type == PT_PLSM ? 1200.0f : 180.0f;
+    }
+    return 1;
+}
+
+inline void CreateBigBangExpansion(ELEMENT_CREATE_FUNC_ARGS)
+{
+    sim->parts[i].life = 0;
+}
+
+inline int UpdateBigBangExpansion(UPDATE_FUNC_ARGS)
+{
+    if (parts[i].life)
+    {
+        // Remove old saved seeds that already expanded in the previous version.
+        sim->kill_part(i);
+        return 1;
+    }
+    int centerX = x, centerY = y;
+    sim->kill_part(i);
     for (int n = 0; n < 180; ++n)
     {
         float angle = sim->rng.uniform01() * 6.28318530718f;
         float speed = 0.15f + sim->rng.uniform01() * 2.2f;
         int radius = sim->rng.between(2, 15);
-        int px = x + int(std::cos(angle) * radius);
-        int py = y + int(std::sin(angle) * radius);
+        int px = centerX + int(std::cos(angle) * radius);
+        int py = centerY + int(std::sin(angle) * radius);
         int particle = sim->create_part(-1, px, py, sim->rng.chance(1, 4) ? PT_GAS : PT_DUST);
         if (particle >= 0)
         {
@@ -172,7 +366,7 @@ inline int UpdateBigBangExpansion(UPDATE_FUNC_ARGS)
             parts[particle].temp = 1800.0f + sim->rng.uniform01() * 2500.0f;
         }
     }
-    return 0;
+    return 1;
 }
 
 inline void CreateGalaxyExpansion(ELEMENT_CREATE_FUNC_ARGS)
@@ -184,29 +378,81 @@ inline int UpdateGalaxyExpansion(UPDATE_FUNC_ARGS)
 {
     if (parts[i].life)
         return 0;
-    parts[i].life = 1;
-    // A small spiral-like seed of stars and interstellar gas.
-    for (int n = 0; n < 64; ++n)
+    int centerX = x, centerY = y;
+    sim->kill_part(i);
+    static constexpr int starTypes[7] = { PT_STRO, PT_STRB, PT_STRA, PT_STRF, PT_STRG, PT_STRK, PT_STRM };
+    for (int n = 0; n < 28; ++n)
     {
         float arm = (n % 2) ? 0.0f : 3.14159265f;
-        float radius = 3.0f + float(n) * 0.18f;
-        float angle = arm + float(n) * 0.37f;
-        int px = x + int(std::cos(angle) * radius);
-        int py = y + int(std::sin(angle) * radius * 0.65f);
-        int particle = sim->create_part(-1, px, py, n % 4 == 0 ? PT_STRG : PT_GAS);
+        float radius = 4.0f + float(n) * 0.62f;
+        float angle = arm + float(n) * 0.43f;
+        int px = centerX + int(std::cos(angle) * radius);
+        int py = centerY + int(std::sin(angle) * radius * 0.65f);
+        int particle = sim->create_part(-1, px, py, starTypes[n % 7]);
         if (particle >= 0)
         {
             float tangent = angle + 1.5707963f;
-            parts[particle].vx = std::cos(tangent) * 0.35f;
-            parts[particle].vy = std::sin(tangent) * 0.35f;
+            parts[particle].vx = std::cos(tangent) * 0.22f;
+            parts[particle].vy = std::sin(tangent) * 0.22f;
         }
     }
-    return 0;
+    for (int n = 0; n < 220; ++n)
+    {
+        float angle = sim->rng.uniform01() * 6.28318530718f;
+        float radius = std::sqrt(sim->rng.uniform01()) * 25.0f;
+        int px = centerX + int(std::cos(angle) * radius);
+        int py = centerY + int(std::sin(angle) * radius * 0.65f);
+        int type = sim->rng.chance(1, 4) ? PT_DUST : PT_GAS;
+        int particle = sim->create_part(-1, px, py, type);
+        if (particle >= 0)
+        {
+            float tangent = angle + 1.5707963f;
+            parts[particle].vx = std::cos(tangent) * 0.12f;
+            parts[particle].vy = std::sin(tangent) * 0.12f;
+            parts[particle].temp = 120.0f + sim->rng.uniform01() * 300.0f;
+        }
+    }
+    return 1;
+}
+
+inline void CreateMicrobialSeed(ELEMENT_CREATE_FUNC_ARGS)
+{
+    sim->parts[i].tmp = 0;
+    sim->parts[i].ctype = 2;
+    sim->parts[i].life = 0;
 }
 
 inline int UpdateMicrobialLife(UPDATE_FUNC_ARGS)
 {
-    // Minimal abiogenesis-inspired toy rules: liquid water, a narrow thermal
+    // The brush creates a colony seed. On its first tick, replace it with
+    // multiple independent cells and surrounding water/nutrient particles.
+    if (parts[i].tmp == 0)
+    {
+        int centerX = x, centerY = y;
+        int cellType = parts[i].type;
+        float cellTemperature = parts[i].temp;
+        sim->kill_part(i);
+        static constexpr int cellX[8] = { 2, 1, 0, -1, -2, -1, 0, 1 };
+        static constexpr int cellY[8] = { 0, 1, 2, 1, 0, -1, -2, -1 };
+        for (int n = 0; n < 8; ++n)
+        {
+            int cell = sim->create_part(-1, centerX + cellX[n], centerY + cellY[n], cellType);
+            if (cell >= 0)
+            {
+                parts[cell].tmp = 1;
+                parts[cell].ctype = 3;
+                parts[cell].life = 0;
+                parts[cell].temp = cellTemperature;
+            }
+        }
+        static constexpr int patchX[8] = { 3, -3, 0, 0, 3, -3, 3, -3 };
+        static constexpr int patchY[8] = { 0, 0, 3, -3, 3, 3, -3, -3 };
+        for (int n = 0; n < 8; ++n)
+            sim->create_part(-1, centerX + patchX[n], centerY + patchY[n], n < 4 ? PT_WATR : PT_NUTR);
+        return 1;
+    }
+
+    // Individual cells need water, a viable temperature and nutrients.
     // window and consumable nutrient. This is not a claim about all possible life.
     if (parts[i].temp < 273.15f || parts[i].temp > 323.15f)
     {
@@ -251,6 +497,8 @@ inline int UpdateMicrobialLife(UPDATE_FUNC_ARGS)
             int child = sim->create_part(-1, x + rx, y + ry, parts[i].type);
             if (child >= 0)
             {
+                parts[child].tmp = 1; // cell child, not a fresh colony seed
+                parts[child].life = 0;
                 parts[child].temp = parts[i].temp;
                 parts[child].ctype = parts[i].ctype / 2;
                 parts[child].vx = float(rx) * 0.25f;
