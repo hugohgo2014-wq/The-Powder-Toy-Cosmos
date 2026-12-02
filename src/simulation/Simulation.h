@@ -155,6 +155,10 @@ public:
 	int gravityMode = GRAV_VERTICAL;
 	// 0 = leve (base game), 1 = intermediário (corpos marcados), 2 = ultra (todas as partículas e sólidos).
 	int universeMode = 1;
+	// Gravity settings temporarily overridden while Universe Ultra is active.
+	int universeSavedGravityMode = GRAV_VERTICAL;
+	bool universeSavedNewtonianGravity = false;
+	bool universeHasSavedGravitySettings = false;
 	float customGravityX = 0;
 	float customGravityY = 0;
 	int legacy_enable = 0;
