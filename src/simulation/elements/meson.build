@@ -419,6 +419,7 @@ simulation_elem_names = [
 	'COLN',
 	'NUTR',
 	'MUDX',
+	'STAR',
 ]
 
 simulation_elem_src = []
