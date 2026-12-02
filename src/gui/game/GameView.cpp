@@ -233,7 +233,7 @@ GameView::GameView():
 	cameraButton->SetActionCallback({ [this] {
 		cameraMode = !cameraMode;
 		cameraPanning = false;
-		cameraButton->SetText(cameraMode ? "CAM*" : "CAM");
+		cameraButton->SetText(String(cameraMode ? U"CAM*" : U"CAM"));
 	} });
 	AddComponent(cameraButton);
 	auto *cameraZoomOut = new ui::Button(ui::Point(XRES - 70, 4), ui::Point(20, 18), "-", "Diminuir zoom da câmera");
@@ -1482,7 +1482,7 @@ void GameView::OnKeyPress(int key, int scan, bool repeat, bool shift, bool ctrl,
 		cameraMode = !cameraMode;
 		cameraPanning = false;
 		if (cameraButton)
-			cameraButton->SetText(cameraMode ? "CAM*" : "CAM");
+			cameraButton->SetText(String(cameraMode ? U"CAM*" : U"CAM"));
 		return;
 	}
 	switch(scan)
