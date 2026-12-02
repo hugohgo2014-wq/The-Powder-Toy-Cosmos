@@ -29,6 +29,16 @@ inline void SetRigidBond(Particle &p, int slot, int value)
     }
 }
 
+inline int UpdateRigidSolid(UPDATE_FUNC_ARGS);
+
+inline bool IsRigidObjectType(int type)
+{
+    if (type <= PT_NONE || type >= PT_NUM)
+        return false;
+    auto const &element = SimulationData::CRef().elements[type];
+    return element.MenuSection == SC_OBJECTS && element.Update == &UpdateRigidSolid;
+}
+
 inline int UpdateRigidSolid(UPDATE_FUNC_ARGS)
 {
     static constexpr int nx[4] = { 1, -1, 0, 0 };
@@ -53,10 +63,11 @@ inline int UpdateRigidSolid(UPDATE_FUNC_ARGS)
         if (px < 0 || py < 0 || px >= XRES || py >= YRES)
             continue;
         auto packed = pmap[py][px];
-        if (!packed || TYP(packed) != parts[i].type)
+        if (!packed)
             continue;
         int other = ID(packed);
-        if (other <= i || other < 0 || other >= NPART)
+        int otherType = TYP(packed);
+        if (other < 0 || other >= NPART || other <= i || !IsRigidObjectType(otherType))
             continue;
         int encodedOther = other + 1, encodedSelf = i + 1;
         if (hasBond(parts[i], encodedOther) || hasBond(parts[other], encodedSelf))
@@ -77,8 +88,18 @@ inline int UpdateRigidSolid(UPDATE_FUNC_ARGS)
         if (!encoded)
             continue;
         int other = encoded - 1;
-        if (other < 0 || other >= NPART || parts[other].type != parts[i].type || other <= i)
+        if (other < 0 || other >= NPART)
+        {
+            SetRigidBond(parts[i], slot, 0);
             continue;
+        }
+        if (other <= i)
+            continue;
+        if (!IsRigidObjectType(parts[other].type))
+        {
+            SetRigidBond(parts[i], slot, 0);
+            continue;
+        }
         float dx = parts[other].x - parts[i].x;
         float dy = parts[other].y - parts[i].y;
         float distance = std::sqrt(dx * dx + dy * dy);
