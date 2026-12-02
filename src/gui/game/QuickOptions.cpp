@@ -106,7 +106,7 @@ static String UniverseModeDescription(int mode)
     {
     case 0: return "Universo: Leve (fisica basica) - toque para mudar";
     case 1: return "Universo: Intermediario (corpos marcados) - toque para mudar";
-    default: return "Universo: Ultra (todos os objetos geram gravidade) - toque para mudar";
+    default: return "Universo: Ultra (todos atraem; gravidade ambiente 0) - toque para mudar";
     }
 }
 
@@ -122,5 +122,12 @@ void UniverseModeOption::perform()
 {
     auto sim = m->GetSimulation();
     sim->universeMode = (sim->universeMode + 1) % 3;
+    if (sim->universeMode == 2)
+    {
+        // Ultra gravity is mutual attraction only: disable uniform gravity
+        // and ensure the Newtonian solver is active.
+        sim->gravityMode = GRAV_OFF;
+        sim->EnableNewtonianGravity(true);
+    }
     SetDescription(UniverseModeDescription(sim->universeMode));
 }
