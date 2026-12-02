@@ -4,31 +4,10 @@
 // Common setup for the expansion's virtual materials. Element IDs are appended
 // to the original table, so old save-file element numbers remain unchanged.
 
-// Bonded granular body for the 100 movable object elements. Adjacent cells of
-// the same object material establish symmetric spring links, producing a
-// deformable 2D rigid-body-like cluster while retaining TPT's collision solver.
-inline int GetRigidBond(Particle const &p, int slot)
-{
-    switch (slot)
-    {
-    case 0: return p.tmp;
-    case 1: return p.tmp2;
-    case 2: return p.tmp3;
-    default: return p.tmp4;
-    }
-}
-
-inline void SetRigidBond(Particle &p, int slot, int value)
-{
-    switch (slot)
-    {
-    case 0: p.tmp = value; break;
-    case 1: p.tmp2 = value; break;
-    case 2: p.tmp3 = value; break;
-    default: p.tmp4 = value; break;
-    }
-}
-
+// Object particles form elastic multi-material bodies by interacting with
+// nearby object-section particles. The spring is evaluated locally for each
+// particle: no cross-particle writes and no use of tmp/tmp2/tmp3/tmp4, which
+// are shared element state and can be overwritten by other mechanics.
 inline int UpdateRigidSolid(UPDATE_FUNC_ARGS);
 
 inline bool IsRigidObjectType(int type)
@@ -41,79 +20,39 @@ inline bool IsRigidObjectType(int type)
 
 inline int UpdateRigidSolid(UPDATE_FUNC_ARGS)
 {
-    static constexpr int nx[4] = { 1, -1, 0, 0 };
-    static constexpr int ny[4] = { 0, 0, 1, -1 };
-    auto hasBond = [](Particle const &p, int encoded) {
-        for (int slot = 0; slot < 4; ++slot)
-            if (GetRigidBond(p, slot) == encoded)
-                return true;
-        return false;
-    };
-    auto freeSlot = [](Particle const &p) {
-        for (int slot = 0; slot < 4; ++slot)
-            if (GetRigidBond(p, slot) == 0)
-                return slot;
-        return -1;
-    };
+    if (!IsRigidObjectType(parts[i].type))
+        return 0;
 
-    // Build bonds only once per pair and keep each link in both particles.
-    for (int direction = 0; direction < 4; ++direction)
+    static constexpr int nx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
+    static constexpr int ny[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+
+    // Elastic cohesion across different object materials. Each particle only
+    // changes its own velocity, so the update is safe for parallel simulation.
+    for (int direction = 0; direction < 8; ++direction)
     {
         int px = x + nx[direction], py = y + ny[direction];
         if (px < 0 || py < 0 || px >= XRES || py >= YRES)
             continue;
+
         auto packed = pmap[py][px];
         if (!packed)
             continue;
         int other = ID(packed);
-        int otherType = TYP(packed);
-        if (other < 0 || other >= NPART || other <= i || !IsRigidObjectType(otherType))
+        if (other < 0 || other >= NPART || other == i || !IsRigidObjectType(TYP(packed)))
             continue;
-        int encodedOther = other + 1, encodedSelf = i + 1;
-        if (hasBond(parts[i], encodedOther) || hasBond(parts[other], encodedSelf))
-            continue;
-        int slotA = freeSlot(parts[i]), slotB = freeSlot(parts[other]);
-        if (slotA >= 0 && slotB >= 0)
-        {
-            SetRigidBond(parts[i], slotA, encodedOther);
-            SetRigidBond(parts[other], slotB, encodedSelf);
-        }
-    }
 
-    // Hooke spring + axial damping. Particle collisions and gravity still run
-    // in the native solver; the links keep a drawn cluster connected.
-    for (int slot = 0; slot < 4; ++slot)
-    {
-        int encoded = GetRigidBond(parts[i], slot);
-        if (!encoded)
-            continue;
-        int other = encoded - 1;
-        if (other < 0 || other >= NPART)
-        {
-            SetRigidBond(parts[i], slot, 0);
-            continue;
-        }
-        if (other <= i)
-            continue;
-        if (!IsRigidObjectType(parts[other].type))
-        {
-            SetRigidBond(parts[i], slot, 0);
-            continue;
-        }
         float dx = parts[other].x - parts[i].x;
         float dy = parts[other].y - parts[i].y;
         float distance = std::sqrt(dx * dx + dy * dy);
-        if (distance < 0.001f || distance > 12.0f)
+        if (distance < 0.001f || distance > 3.0f)
             continue;
+
         float nxv = dx / distance, nyv = dy / distance;
+        float restLength = (nx[direction] && ny[direction]) ? 1.41421356f : 1.0f;
         float relative = (parts[other].vx - parts[i].vx) * nxv + (parts[other].vy - parts[i].vy) * nyv;
-        // Stronger structural constraint with axial damping. The old 0.08
-        // spring let the object stretch and crumble like loose granular matter.
-        float force = std::max(-0.9f, std::min(0.9f, (distance - 1.0f) * 0.28f + relative * 0.12f));
+        float force = std::max(-0.30f, std::min(0.30f, (distance - restLength) * 0.22f + relative * 0.08f));
         parts[i].vx += force * nxv;
         parts[i].vy += force * nyv;
-        parts[other].vx -= force * nxv;
-        parts[other].vy -= force * nyv;
     }
     return 0;
 }
@@ -323,7 +262,7 @@ inline int UpdateMicrobialLife(UPDATE_FUNC_ARGS)
     // A little self-propelled drift, damped by the surrounding fluid.
     parts[i].vx = parts[i].vx * 0.94f + (sim->rng.uniform01() - 0.5f) * 0.05f;
     parts[i].vy = parts[i].vy * 0.94f + (sim->rng.uniform01() - 0.5f) * 0.05f;
-    // Neighboring cells can be arranged into user-shaped multicellular bodies.
-    UpdateRigidSolid(sim, i, x, y, surround_space, nt, parts, pmap);
+    // Cells remain independent biological particles; object-body cohesion
+    // is reserved for the dedicated SC_OBJECTS materials.
     return 0;
 }
