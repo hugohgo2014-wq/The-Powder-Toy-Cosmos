@@ -86,7 +86,9 @@ inline int UpdateRigidSolid(UPDATE_FUNC_ARGS)
             continue;
         float nxv = dx / distance, nyv = dy / distance;
         float relative = (parts[other].vx - parts[i].vx) * nxv + (parts[other].vy - parts[i].vy) * nyv;
-        float force = std::max(-0.35f, std::min(0.35f, (distance - 1.0f) * 0.08f + relative * 0.04f));
+        // Stronger structural constraint with axial damping. The old 0.08
+        // spring let the object stretch and crumble like loose granular matter.
+        float force = std::max(-0.9f, std::min(0.9f, (distance - 1.0f) * 0.28f + relative * 0.12f));
         parts[i].vx += force * nxv;
         parts[i].vy += force * nyv;
         parts[other].vx -= force * nxv;
@@ -111,11 +113,14 @@ inline void SetupExtraElement(Element &e, char const *code, char const *displayN
     e.AirLoss = 0.97f;
     e.Loss = loss;
     e.Collision = 0.0f;
-    e.Gravity = gravity;
+    bool rigidObject = section == SC_OBJECTS;
+    // Movable object elements are rigid-body cells, not falling powder.
+    // Newtonian attraction remains enabled through PROP_ORBITAL_GRAVITY.
+    e.Gravity = rigidObject ? 0.0f : gravity;
     e.NewtonianGravity = 1.0f;
     e.Diffusion = (state & TYPE_GAS) ? 0.08f : 0.0f;
     e.HotAir = 0.0f;
-    e.Falldown = (state & TYPE_LIQUID) ? 2 : ((state & TYPE_PART) ? 1 : 0);
+    e.Falldown = rigidObject ? 0 : ((state & TYPE_LIQUID) ? 2 : ((state & TYPE_PART) ? 1 : 0));
     e.Flammable = 0;
     e.Explosive = 0;
     e.Meltable = 0;
@@ -125,7 +130,7 @@ inline void SetupExtraElement(Element &e, char const *code, char const *displayN
     e.HeatCapacity = 1.0f;
     e.DefaultProperties.temp = temperature;
     e.Description = ByteString(description).FromUtf8();
-    e.Properties = state | PROP_ORBITAL_GRAVITY;
+    e.Properties = (rigidObject ? TYPE_SOLID : state) | PROP_ORBITAL_GRAVITY;
     e.LowPressure = IPL;
     e.LowPressureTransition = NT;
     e.HighPressure = IPH;
