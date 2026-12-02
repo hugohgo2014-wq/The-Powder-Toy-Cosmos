@@ -121,13 +121,37 @@ bool UniverseModeOption::GetToggle()
 void UniverseModeOption::perform()
 {
     auto sim = m->GetSimulation();
-    sim->universeMode = (sim->universeMode + 1) % 3;
-    if (sim->universeMode == 2)
+    int oldMode = sim->universeMode;
+    int newMode = (oldMode + 1) % 3;
+
+    if (oldMode != 2 && newMode == 2)
     {
-        // Ultra gravity is mutual attraction only: disable uniform gravity
-        // and ensure the Newtonian solver is active.
+        // Save the user's settings before Ultra overrides them.
+        sim->universeSavedGravityMode = sim->gravityMode;
+        sim->universeSavedNewtonianGravity = bool(sim->grav);
+        sim->universeHasSavedGravitySettings = true;
+
+        // Ultra: only mutual Newtonian attraction, no uniform gravity.
         sim->gravityMode = GRAV_OFF;
         sim->EnableNewtonianGravity(true);
     }
+    else if (oldMode == 2 && newMode != 2)
+    {
+        // Leaving Ultra must restore the previous gravity configuration.
+        if (sim->universeHasSavedGravitySettings)
+        {
+            sim->gravityMode = sim->universeSavedGravityMode;
+            sim->EnableNewtonianGravity(sim->universeSavedNewtonianGravity);
+            sim->universeHasSavedGravitySettings = false;
+        }
+        else
+        {
+            // Safe fallback if Ultra was loaded without its runtime snapshot.
+            sim->gravityMode = GRAV_VERTICAL;
+            sim->EnableNewtonianGravity(false);
+        }
+    }
+
+    sim->universeMode = newMode;
     SetDescription(UniverseModeDescription(sim->universeMode));
 }
