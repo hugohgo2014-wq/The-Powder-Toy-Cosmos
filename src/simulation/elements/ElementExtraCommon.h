@@ -446,7 +446,7 @@ inline int UpdateMicrobialLife(UPDATE_FUNC_ARGS)
             }
         }
         static constexpr int patchX[8] = { 3, -3, 0, 0, 3, -3, 3, -3 };
-        static constexpr int patchY[8] = { 0, 0, 3, -3, 3, 3, -3, -3 };
+        static constexpr int patchY[8] = { 0, 0, 3, -3, 1, 1, -1, -1 };
         for (int n = 0; n < 8; ++n)
             sim->create_part(-1, centerX + patchX[n], centerY + patchY[n], n < 4 ? PT_WATR : PT_NUTR);
         return 1;
